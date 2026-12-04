@@ -160,11 +160,13 @@ export function createMcpServer(ctx: ApiKeyContext): McpServer {
         order_status: z
           .enum(["UNPAID", "ON_HOLD", "AWAITING_SHIPMENT", "PARTIALLY_SHIPPING", "AWAITING_COLLECTION", "IN_TRANSIT", "DELIVERED", "COMPLETED", "CANCELLED"])
           .optional(),
+        view: z.enum(["full", "summary"]).optional().describe("summary = same output as sales_summary (all pages, aggregated)"),
         ...page,
       },
       annotations: ro,
     },
-    safe(async ({ shop_id, from, to, time_field, order_status, page_size, page_token }) => {
+    safe(async ({ shop_id, from, to, time_field, order_status, view, page_size, page_token }) => {
+      if (view === "summary") return text(await salesSummary(shop_id, from, to));
       const prefix = time_field === "update_time" ? "update_time" : "create_time";
       return text(
         await call(shop_id, {
@@ -176,6 +178,33 @@ export function createMcpServer(ctx: ApiKeyContext): McpServer {
       );
     })
   );
+
+  async function salesSummary(shop_id: string | undefined, from: string, to: string) {
+    const orders: RawOrder[] = [];
+    let pageToken: string | undefined;
+    let pages = 0;
+    let totalCount: number | null = null;
+    do {
+      const res = (await call(shop_id, {
+        method: "POST",
+        path: "/order/202309/orders/search",
+        query: { page_size: 100, page_token: pageToken, sort_field: "create_time", sort_order: "ASC" },
+        body: { create_time_ge: toUnix(from), create_time_lt: toUnix(to, true) },
+      })) as { orders?: RawOrder[]; next_page_token?: string; total_count?: number };
+      orders.push(...(res.orders ?? []));
+      totalCount = res.total_count ?? totalCount;
+      pageToken = res.next_page_token || undefined;
+      pages++;
+    } while (pageToken && pages < 50);
+    return {
+      range: { from, to, from_unix: toUnix(from), to_unix_exclusive: toUnix(to, true) },
+      pulled_at: new Date().toISOString(),
+      orders_fetched: orders.length,
+      total_count: totalCount,
+      truncated: Boolean(pageToken),
+      ...summarizeOrders(orders),
+    };
+  }
 
   server.registerTool(
     "sales_summary",
@@ -190,32 +219,7 @@ export function createMcpServer(ctx: ApiKeyContext): McpServer {
       },
       annotations: ro,
     },
-    safe(async ({ shop_id, from, to }) => {
-      const orders: RawOrder[] = [];
-      let pageToken: string | undefined;
-      let pages = 0;
-      let totalCount: number | null = null;
-      do {
-        const res = (await call(shop_id, {
-          method: "POST",
-          path: "/order/202309/orders/search",
-          query: { page_size: 100, page_token: pageToken, sort_field: "create_time", sort_order: "ASC" },
-          body: { create_time_ge: toUnix(from), create_time_lt: toUnix(to, true) },
-        })) as { orders?: RawOrder[]; next_page_token?: string; total_count?: number };
-        orders.push(...(res.orders ?? []));
-        totalCount = res.total_count ?? totalCount;
-        pageToken = res.next_page_token || undefined;
-        pages++;
-      } while (pageToken && pages < 50);
-      return text({
-        range: { from, to, from_unix: toUnix(from), to_unix_exclusive: toUnix(to, true) },
-        pulled_at: new Date().toISOString(),
-        orders_fetched: orders.length,
-        total_count: totalCount,
-        truncated: Boolean(pageToken),
-        ...summarizeOrders(orders),
-      });
-    })
+    safe(async ({ shop_id, from, to }) => text(await salesSummary(shop_id, from, to)))
   );
 
   server.registerTool(
