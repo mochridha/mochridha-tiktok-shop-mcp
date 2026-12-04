@@ -161,7 +161,7 @@ export function createMcpServer(ctx: ApiKeyContext): McpServer {
           .enum(["UNPAID", "ON_HOLD", "AWAITING_SHIPMENT", "PARTIALLY_SHIPPING", "AWAITING_COLLECTION", "IN_TRANSIT", "DELIVERED", "COMPLETED", "CANCELLED"])
           .optional(),
         view: z.enum(["full", "summary"]).optional().describe("summary = same output as sales_summary (all pages, aggregated)"),
-        top_n: z.number().int().min(1).max(200).optional().describe("With view=summary: how many top products and SKUs to return"),
+        top_n: z.coerce.number().int().min(1).max(200).optional().describe("With view=summary: how many top products and SKUs to return"),
         ...page,
       },
       annotations: ro,
@@ -217,7 +217,7 @@ export function createMcpServer(ctx: ApiKeyContext): McpServer {
         shop_id: shopIdArg,
         from: z.string().describe("Start, e.g. 2026-12-01"),
         to: z.string().describe("End (a bare date includes that whole day)"),
-        top_n: z.number().int().min(1).max(200).optional().describe("How many top products and SKUs to return (default 60 / 80)"),
+        top_n: z.coerce.number().int().min(1).max(200).optional().describe("How many top products and SKUs to return (default 60 / 80)"),
       },
       annotations: ro,
     },
