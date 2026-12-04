@@ -3,6 +3,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { ApiKeyContext } from "./api-keys";
 import { db } from "./supabase";
+import { summarizeOrders, type RawOrder } from "./summary";
 import { accessTokenFor, callApi, loadShops, tokenStatus, TikTokApiError, type ApiRequest, type ShopRow } from "./tiktok";
 
 const MAX_RESULT_CHARS = 100_000;
@@ -173,6 +174,47 @@ export function createMcpServer(ctx: ApiKeyContext): McpServer {
           body: { [`${prefix}_ge`]: toUnix(from), [`${prefix}_lt`]: toUnix(to, true), ...(order_status ? { order_status } : {}) },
         })
       );
+    })
+  );
+
+  server.registerTool(
+    "sales_summary",
+    {
+      title: "Sales summary",
+      description:
+        "Pulls every order created in a date range (all pages, up to 5,000 orders) and returns a compact report: totals, per day (WIB), per hour, status, payment method, province, courier, cancel reasons, top products and top SKUs. Use this instead of paging list_orders for reporting.",
+      inputSchema: {
+        shop_id: shopIdArg,
+        from: z.string().describe("Start, e.g. 2026-12-01"),
+        to: z.string().describe("End (a bare date includes that whole day)"),
+      },
+      annotations: ro,
+    },
+    safe(async ({ shop_id, from, to }) => {
+      const orders: RawOrder[] = [];
+      let pageToken: string | undefined;
+      let pages = 0;
+      let totalCount: number | null = null;
+      do {
+        const res = (await call(shop_id, {
+          method: "POST",
+          path: "/order/202309/orders/search",
+          query: { page_size: 100, page_token: pageToken, sort_field: "create_time", sort_order: "ASC" },
+          body: { create_time_ge: toUnix(from), create_time_lt: toUnix(to, true) },
+        })) as { orders?: RawOrder[]; next_page_token?: string; total_count?: number };
+        orders.push(...(res.orders ?? []));
+        totalCount = res.total_count ?? totalCount;
+        pageToken = res.next_page_token || undefined;
+        pages++;
+      } while (pageToken && pages < 50);
+      return text({
+        range: { from, to, from_unix: toUnix(from), to_unix_exclusive: toUnix(to, true) },
+        pulled_at: new Date().toISOString(),
+        orders_fetched: orders.length,
+        total_count: totalCount,
+        truncated: Boolean(pageToken),
+        ...summarizeOrders(orders),
+      });
     })
   );
 
