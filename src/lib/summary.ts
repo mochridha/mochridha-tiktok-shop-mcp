@@ -37,6 +37,19 @@ export type RawOrder = {
   }[];
 };
 
+/** TikTok mixes English and Indonesian province names; fold them to Indonesian. */
+const PROVINCE_ID: Record<string, string> = {
+  "west java": "Jawa Barat", "central java": "Jawa Tengah", "east java": "Jawa Timur", "special region of yogyakarta": "DI Yogyakarta",
+  "yogyakarta": "DI Yogyakarta", "jakarta": "DKI Jakarta", "special capital region of jakarta": "DKI Jakarta", "north sumatra": "Sumatera Utara",
+  "west sumatra": "Sumatera Barat", "south sumatra": "Sumatera Selatan", "bangka belitung islands": "Kepulauan Bangka Belitung",
+  "riau islands": "Kepulauan Riau", "west kalimantan": "Kalimantan Barat", "central kalimantan": "Kalimantan Tengah",
+  "south kalimantan": "Kalimantan Selatan", "east kalimantan": "Kalimantan Timur", "north kalimantan": "Kalimantan Utara",
+  "north sulawesi": "Sulawesi Utara", "central sulawesi": "Sulawesi Tengah", "south sulawesi": "Sulawesi Selatan",
+  "southeast sulawesi": "Sulawesi Tenggara", "west sulawesi": "Sulawesi Barat", "west nusa tenggara": "Nusa Tenggara Barat",
+  "east nusa tenggara": "Nusa Tenggara Timur", "north maluku": "Maluku Utara", "west papua": "Papua Barat",
+};
+export const provinceId = (name: string) => PROVINCE_ID[name.trim().toLowerCase()] ?? name.trim();
+
 const JKT_OFFSET_S = 7 * 3600;
 const jktDate = (unix: number) => new Date((unix + JKT_OFFSET_S) * 1000).toISOString().slice(0, 10);
 const jktHour = (unix: number) => new Date((unix + JKT_OFFSET_S) * 1000).getUTCHours();
@@ -58,7 +71,7 @@ function bump<K>(m: Map<K, number[]>, k: K, vals: number[]) {
 const top = <K>(m: Map<K, number[]>, by: number, n: number) =>
   [...m.entries()].sort((a, b) => b[1][by] - a[1][by]).slice(0, n);
 
-export function summarizeOrders(orders: RawOrder[]) {
+export function summarizeOrders(orders: RawOrder[], topN = { products: 60, skus: 80 }) {
   const buyers = new Set<string>();
   const tot = { orders: 0, valid: 0, cancelled: 0, cancelled_gmv: 0, unpaid: 0, unpaid_gmv: 0, gmv: 0, paid_by_buyer: 0,
     gross_price: 0, seller_discount: 0, platform_discount: 0, units: 0, multi_unit_orders: 0, cod: 0 };
@@ -109,7 +122,7 @@ export function summarizeOrders(orders: RawOrder[]) {
       if (o.is_cod) tot.cod++;
       if (o.user_id) buyers.add(o.user_id);
       bump(pay, o.payment_method_name || "-", [1, gmv]);
-      const province = o.recipient_address?.district_info?.find((d) => d.address_level === "L1")?.address_name || "-";
+      const province = provinceId(o.recipient_address?.district_info?.find((d) => d.address_level === "L1")?.address_name || "-");
       bump(prov, province, [1, gmv]);
       bump(ship, o.shipping_provider || "-", [1, gmv]);
     }
@@ -142,11 +155,11 @@ export function summarizeOrders(orders: RawOrder[]) {
     provinces: top(prov, 0, 12).map(([k, v]) => [k, ...v.map(r)]),
     shipping: top(ship, 0, 8).map(([k, v]) => [k, ...v.map(r)]),
     cancel_reasons: top(reasons, 0, 15).map(([k, v]) => [k, ...v.map(r), reasonWho.get(k) ?? ""]),
-    products: top(prods, 1, 60).map(([pid, v]) => {
+    products: top(prods, 1, topN.products).map(([pid, v]) => {
       const variants = [...(prodVariants.get(pid) ?? new Map()).entries()].sort((a, b) => b[1] - a[1]).slice(0, 3);
       return [prodName.get(pid), pid, ...v.map(r), variants.map(([n, c]) => `${n} (${c})`).join("; ")];
     }),
-    skus: top(skus, 0, 80).map(([sku, v]) => [sku, ...(skuInfo.get(sku) ?? ["", ""]), ...v.map(r)]),
+    skus: top(skus, 0, topN.skus).map(([sku, v]) => [sku, ...(skuInfo.get(sku) ?? ["", ""]), ...v.map(r)]),
     columns: {
       by_day: ["date", "orders", "valid_orders", "gmv", "units", "cancelled", "cancelled_gmv"],
       by_hour: ["hour_wib", "orders", "valid_orders"],

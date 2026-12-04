@@ -12,8 +12,8 @@ const TZ_OFFSET = "+07:00"; // dates without a time are read as Asia/Jakarta
 
 class ToolError extends Error {}
 
-function text(value: unknown): CallToolResult {
-  let body = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+function text(value: unknown, compact = false): CallToolResult {
+  let body = typeof value === "string" ? value : JSON.stringify(value, null, compact ? 0 : 2);
   if (body.length > MAX_RESULT_CHARS) {
     body =
       body.slice(0, MAX_RESULT_CHARS) +
@@ -161,12 +161,13 @@ export function createMcpServer(ctx: ApiKeyContext): McpServer {
           .enum(["UNPAID", "ON_HOLD", "AWAITING_SHIPMENT", "PARTIALLY_SHIPPING", "AWAITING_COLLECTION", "IN_TRANSIT", "DELIVERED", "COMPLETED", "CANCELLED"])
           .optional(),
         view: z.enum(["full", "summary"]).optional().describe("summary = same output as sales_summary (all pages, aggregated)"),
+        top_n: z.number().int().min(1).max(200).optional().describe("With view=summary: how many top products and SKUs to return"),
         ...page,
       },
       annotations: ro,
     },
-    safe(async ({ shop_id, from, to, time_field, order_status, view, page_size, page_token }) => {
-      if (view === "summary") return text(await salesSummary(shop_id, from, to));
+    safe(async ({ shop_id, from, to, time_field, order_status, view, top_n, page_size, page_token }) => {
+      if (view === "summary") return text(await salesSummary(shop_id, from, to, top_n), true);
       const prefix = time_field === "update_time" ? "update_time" : "create_time";
       return text(
         await call(shop_id, {
@@ -179,7 +180,7 @@ export function createMcpServer(ctx: ApiKeyContext): McpServer {
     })
   );
 
-  async function salesSummary(shop_id: string | undefined, from: string, to: string) {
+  async function salesSummary(shop_id: string | undefined, from: string, to: string, topN?: number) {
     const orders: RawOrder[] = [];
     let pageToken: string | undefined;
     let pages = 0;
@@ -202,7 +203,7 @@ export function createMcpServer(ctx: ApiKeyContext): McpServer {
       orders_fetched: orders.length,
       total_count: totalCount,
       truncated: Boolean(pageToken),
-      ...summarizeOrders(orders),
+      ...summarizeOrders(orders, topN ? { products: topN, skus: topN } : undefined),
     };
   }
 
@@ -216,10 +217,11 @@ export function createMcpServer(ctx: ApiKeyContext): McpServer {
         shop_id: shopIdArg,
         from: z.string().describe("Start, e.g. 2026-12-01"),
         to: z.string().describe("End (a bare date includes that whole day)"),
+        top_n: z.number().int().min(1).max(200).optional().describe("How many top products and SKUs to return (default 60 / 80)"),
       },
       annotations: ro,
     },
-    safe(async ({ shop_id, from, to }) => text(await salesSummary(shop_id, from, to)))
+    safe(async ({ shop_id, from, to, top_n }) => text(await salesSummary(shop_id, from, to, top_n), true))
   );
 
   server.registerTool(
