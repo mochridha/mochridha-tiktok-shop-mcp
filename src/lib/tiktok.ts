@@ -27,6 +27,7 @@ export type TokenData = {
   open_id: string;
   seller_name?: string;
   seller_base_region?: string;
+  granted_scopes?: string[];
 };
 
 export type ShopRow = { shop_id: string; open_id: string; name: string | null; region: string | null; code: string | null; cipher: string };
@@ -183,6 +184,21 @@ export async function syncShops(openId: string): Promise<ShopRow[]> {
     if (error) throw new Error(`Failed to store shops: ${error.message}`);
   }
   return rows;
+}
+
+/** Connection status for a seller: when the token was last stored and when it expires. */
+export async function tokenStatus(openId: string): Promise<{ open_id: string; token_updated_at: string; access_expires_at: string } | null> {
+  const { data } = await db()
+    .from("tts_tokens")
+    .select("open_id, updated_at, access_expires_at")
+    .eq("open_id", openId)
+    .maybeSingle();
+  if (!data) return null;
+  return {
+    open_id: data.open_id,
+    token_updated_at: new Date(data.updated_at).toISOString(),
+    access_expires_at: new Date(Number(data.access_expires_at) * 1000).toISOString(),
+  };
 }
 
 export async function loadShops(shopIds: string[]): Promise<ShopRow[]> {

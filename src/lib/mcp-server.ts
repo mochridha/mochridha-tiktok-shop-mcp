@@ -3,7 +3,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { ApiKeyContext } from "./api-keys";
 import { db } from "./supabase";
-import { accessTokenFor, callApi, loadShops, TikTokApiError, type ApiRequest, type ShopRow } from "./tiktok";
+import { accessTokenFor, callApi, loadShops, tokenStatus, TikTokApiError, type ApiRequest, type ShopRow } from "./tiktok";
 
 const MAX_RESULT_CHARS = 100_000;
 const DAY = 86_400;
@@ -140,7 +140,8 @@ export function createMcpServer(ctx: ApiKeyContext): McpServer {
     { title: "List shops", description: "Shops this key can access (id, name, region, code).", annotations: ro },
     safe(async () => {
       const shops = await loadShops(ctx.shopIds);
-      return text(shops.map(({ cipher: _c, open_id: _o, ...s }) => s));
+      const connection = await tokenStatus(ctx.openId);
+      return text({ shops: shops.map(({ cipher: _c, open_id: _o, ...s }) => s), connection });
     })
   );
 

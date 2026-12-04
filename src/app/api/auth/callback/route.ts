@@ -40,11 +40,13 @@ export async function GET(request: Request): Promise<Response> {
   let openId: string;
   let shopIds: string[];
   let sellerName = "";
+  let scopes: string[] = [];
   try {
     const token = await exchangeCode(code);
     await storeToken(token);
     openId = token.open_id;
     sellerName = token.seller_name ?? "";
+    scopes = token.granted_scopes ?? [];
     shopIds = (await syncShops(openId)).map((s) => s.shop_id);
   } catch (err) {
     return errorPage(`Token exchange with TikTok Shop failed: ${err instanceof Error ? err.message : String(err)}`, 502);
@@ -60,6 +62,8 @@ export async function GET(request: Request): Promise<Response> {
     "Your TikTok Shop MCP key",
     `<h1>Shop connected</h1>
 <p>Seller <b>${escapeHtml(sellerName || openId)}</b> · shops <b>${escapeHtml(shopIds.join(", "))}</b> · read only</p>
+<p>Granted scopes (${scopes.length}): <code>${escapeHtml(scopes.join(", ") || "none reported")}</code></p>
+<p>Already connected in Claude? Nothing else to do: the existing connector now uses this new authorization.</p>
 <h2>Your API key</h2>
 <p class="warning">Copy it now — it is shown only once and cannot be recovered.</p>
 <pre class="secret">${escapeHtml(key)}</pre>
