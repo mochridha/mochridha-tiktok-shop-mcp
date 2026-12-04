@@ -179,3 +179,87 @@ export function summarizeOrders(orders: RawOrder[], topN = { products: 60, skus:
     ],
   };
 }
+
+/** Per-day breakdown so a page can re-aggregate any date range (Seller Center style period picker). */
+export function summarizeByDay(orders: RawOrder[]) {
+  type Day = {
+    t: number[]; // orders, valid, gmv, units, cancelled, cancelled_gmv, seller_disc, platform_disc, paid, gross, multi, unpaid
+    h: number[]; // orders per WIB hour
+    s: Record<string, number>;
+    pm: Record<string, number[]>;
+    pv: Record<string, number[]>;
+    sh: Record<string, number[]>;
+    r: Record<string, number[]>;
+    p: Record<string, number[]>; // units, gmv, cancelled_units, seller_disc, platform_disc, orders
+    v: Record<string, Record<string, number>>;
+    k: Record<string, number[]>; // units, gmv, cancelled_units
+  };
+  const days: Record<string, Day> = {};
+  const pname: Record<string, string> = {};
+  const sinfo: Record<string, [string, string]> = {};
+  const rwho: Record<string, string> = {};
+  const add = (m: Record<string, number[]>, k: string, vals: number[]) => {
+    const c = m[k];
+    if (!c) m[k] = [...vals];
+    else vals.forEach((x, i) => (c[i] += x));
+  };
+  for (const o of orders) {
+    const d = jktDate(o.create_time);
+    const D = (days[d] ??= { t: Array(12).fill(0), h: Array(24).fill(0), s: {}, pm: {}, pv: {}, sh: {}, r: {}, p: {}, v: {}, k: {} });
+    const p = o.payment ?? {};
+    const gmv = orderGmv(o);
+    const cancelled = isCancelled(o), unpaid = isUnpaid(o), valid = !cancelled && !unpaid;
+    const items = (o.line_items ?? []).filter((li) => !li.is_gift);
+    D.t[0]++;
+    D.h[jktHour(o.create_time)]++;
+    D.s[o.status] = (D.s[o.status] ?? 0) + 1;
+    if (cancelled) {
+      D.t[4]++; D.t[5] += gmv;
+      const r = o.cancel_reason || "(tanpa alasan)";
+      add(D.r, r, [1, gmv]);
+      if (o.cancellation_initiator) rwho[r] = o.cancellation_initiator;
+    } else if (unpaid) D.t[11]++;
+    else {
+      D.t[1]++; D.t[2] += gmv; D.t[3] += items.length;
+      D.t[6] += num(p.seller_discount); D.t[7] += num(p.platform_discount); D.t[8] += num(p.total_amount); D.t[9] += num(p.original_total_product_price);
+      if (items.length > 1) D.t[10]++;
+      add(D.pm, o.payment_method_name || "-", [1, gmv]);
+      add(D.pv, provinceId(o.recipient_address?.district_info?.find((x) => x.address_level === "L1")?.address_name || "-"), [1, gmv]);
+      add(D.sh, o.shipping_provider || "-", [1, gmv]);
+    }
+    const seen = new Set<string>();
+    for (const li of items) {
+      const pid = li.product_id || li.product_name || "-";
+      pname[pid] = li.product_name || pid;
+      const sku = li.seller_sku || li.sku_name || "-";
+      sinfo[sku] = [pid, li.sku_name || ""];
+      const g = num(li.original_price) - num(li.seller_discount);
+      if (valid) {
+        add(D.p, pid, [1, g, 0, num(li.seller_discount), num(li.platform_discount), seen.has(pid) ? 0 : 1]);
+        seen.add(pid);
+        const vv = (D.v[pid] ??= {});
+        vv[li.sku_name || "-"] = (vv[li.sku_name || "-"] ?? 0) + 1;
+        add(D.k, sku, [1, g, 0]);
+      } else if (cancelled) {
+        add(D.p, pid, [0, 0, 1, 0, 0, 0]);
+        add(D.k, sku, [0, 0, 1]);
+      }
+    }
+  }
+  const r = (x: number) => Math.round(x);
+  for (const D of Object.values(days)) {
+    D.t = D.t.map(r);
+    for (const m of [D.pm, D.pv, D.sh, D.r, D.p, D.k]) for (const k of Object.keys(m)) m[k] = m[k].map(r);
+  }
+  return {
+    days,
+    names: { products: pname, skus: sinfo, reason_initiator: rwho },
+    columns: {
+      t: ["orders", "valid", "gmv", "units", "cancelled", "cancelled_gmv", "seller_discount", "platform_discount", "paid_by_buyer", "gross_price", "multi_unit_orders", "unpaid"],
+      p: ["units", "gmv", "cancelled_units", "seller_discount", "platform_discount", "orders"],
+      k: ["units", "gmv", "cancelled_units"],
+      pm_pv_sh: ["valid_orders", "gmv"],
+      r: ["orders", "gmv"],
+    },
+  };
+}

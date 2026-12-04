@@ -3,10 +3,10 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { ApiKeyContext } from "./api-keys";
 import { db } from "./supabase";
-import { summarizeOrders, type RawOrder } from "./summary";
+import { summarizeByDay, summarizeOrders, type RawOrder } from "./summary";
 import { accessTokenFor, callApi, loadShops, tokenStatus, TikTokApiError, type ApiRequest, type ShopRow } from "./tiktok";
 
-const MAX_RESULT_CHARS = 100_000;
+const MAX_RESULT_CHARS = 600_000;
 const DAY = 86_400;
 const TZ_OFFSET = "+07:00"; // dates without a time are read as Asia/Jakarta
 
@@ -160,14 +160,14 @@ export function createMcpServer(ctx: ApiKeyContext): McpServer {
         order_status: z
           .enum(["UNPAID", "ON_HOLD", "AWAITING_SHIPMENT", "PARTIALLY_SHIPPING", "AWAITING_COLLECTION", "IN_TRANSIT", "DELIVERED", "COMPLETED", "CANCELLED"])
           .optional(),
-        view: z.enum(["full", "summary"]).optional().describe("summary = same output as sales_summary (all pages, aggregated)"),
+        view: z.enum(["full", "summary", "daily"]).optional().describe("summary = same output as sales_summary (all pages, aggregated); daily = per-day breakdown for re-aggregating any range"),
         top_n: z.coerce.number().int().min(1).max(200).optional().describe("With view=summary: how many top products and SKUs to return"),
         ...page,
       },
       annotations: ro,
     },
     safe(async ({ shop_id, from, to, time_field, order_status, view, top_n, page_size, page_token }) => {
-      if (view === "summary") return text(await salesSummary(shop_id, from, to, top_n), true);
+      if (view === "summary" || view === "daily") return text(await salesSummary(shop_id, from, to, top_n, view === "daily"), view === "summary");
       const prefix = time_field === "update_time" ? "update_time" : "create_time";
       return text(
         await call(shop_id, {
@@ -180,7 +180,7 @@ export function createMcpServer(ctx: ApiKeyContext): McpServer {
     })
   );
 
-  async function salesSummary(shop_id: string | undefined, from: string, to: string, topN?: number) {
+  async function salesSummary(shop_id: string | undefined, from: string, to: string, topN?: number, byDay = false) {
     const orders: RawOrder[] = [];
     let pageToken: string | undefined;
     let pages = 0;
@@ -203,7 +203,7 @@ export function createMcpServer(ctx: ApiKeyContext): McpServer {
       orders_fetched: orders.length,
       total_count: totalCount,
       truncated: Boolean(pageToken),
-      ...summarizeOrders(orders, topN ? { products: topN, skus: topN } : undefined),
+      ...(byDay ? summarizeByDay(orders) : summarizeOrders(orders, topN ? { products: topN, skus: topN } : undefined)),
     };
   }
 
@@ -218,10 +218,11 @@ export function createMcpServer(ctx: ApiKeyContext): McpServer {
         from: z.string().describe("Start, e.g. 2026-12-01"),
         to: z.string().describe("End (a bare date includes that whole day)"),
         top_n: z.coerce.number().int().min(1).max(200).optional().describe("How many top products and SKUs to return (default 60 / 80)"),
+        by_day: z.boolean().optional().describe("Return a per-day breakdown (products, SKUs, payment, province, hours, cancel reasons per WIB day) instead of one aggregate"),
       },
       annotations: ro,
     },
-    safe(async ({ shop_id, from, to, top_n }) => text(await salesSummary(shop_id, from, to, top_n), true))
+    safe(async ({ shop_id, from, to, top_n, by_day }) => text(await salesSummary(shop_id, from, to, top_n, by_day), !by_day))
   );
 
   server.registerTool(
